@@ -1,0 +1,2 @@
+# Lets hosts that install from the repo root (e.g. Render's default build command) find the backend dependencies.
+-r backend/requirements.txt
