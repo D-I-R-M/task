@@ -7,8 +7,6 @@ import { api } from "../api.js";
 import { inr, num, PARAM_LABELS, pct } from "../format.js";
 import { BAND_COLORS, BandBadge, Card, ErrorBox, Loading, TierBadge } from "../components/ui.jsx";
 
-const TODAY = new Date().toISOString().slice(0, 10);
-
 function HealthPipeline({ a }) {
   return (
     <div className="pipeline">
@@ -50,8 +48,11 @@ function HealthPipeline({ a }) {
 }
 
 function EntryForms({ detail, onSaved }) {
+  // Default to the assessment date, not the browser's: with PLANNER_AS_OF pinned,
+  // "today" can be after it and the API rejects the reading as a future date.
+  const asOf = detail.assessment.as_of;
   const [tab, setTab] = useState("tests");
-  const [date, setDate] = useState(TODAY);
+  const [date, setDate] = useState(asOf);
   const [values, setValues] = useState({});
   const [insp, setInsp] = useState({ score: 2, notes: "" });
   const [maint, setMaint] = useState({ kind: "PREVENTIVE", description: "", cost_inr: "" });
@@ -93,7 +94,7 @@ function EntryForms({ detail, onSaved }) {
         ))}
       </div>
       <form onSubmit={submit} className="form">
-        <label>Date<input type="date" value={date} max={TODAY} onChange={(e) => setDate(e.target.value)} required /></label>
+        <label>Date<input type="date" value={date} max={asOf} onChange={(e) => setDate(e.target.value)} required /></label>
         {tab === "tests" && (
           <div className="form-grid">
             {detail.parameters.map((p) => (

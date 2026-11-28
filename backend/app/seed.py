@@ -43,7 +43,7 @@ TX_COST = {40: 3_50_00_000, 10: 1_10_00_000}
 TX_OIL = {40: 20000, 10: 6000}
 
 
-def _healthy_tx(rng, year):
+def _healthy_tx(rng):
     return {"h2": rng.randint(10, 60), "ch4": rng.randint(5, 60), "c2h2": 0, "c2h4": rng.randint(2, 30),
             "c2h6": rng.randint(5, 40), "co": rng.randint(150, 320), "bdv_kv": rng.randint(55, 70),
             "moisture_ppm": rng.randint(8, 17), "acidity_mgkoh": round(rng.uniform(0.02, 0.07), 2),
@@ -85,7 +85,7 @@ def build(rng: random.Random):
                     has_backup=tx_backup, utilisation_pct=util + rng.randint(-4, 4),
                     oil_litres=TX_OIL[mva], environment="normal", near_public=False, near_water=False)
             for y in TEST_YEARS:
-                reading(a, test_date(y), **_healthy_tx(rng, y))
+                reading(a, test_date(y), **_healthy_tx(rng))
 
         # ---- circuit breakers ---------------------------------------------------
         feeders = 4

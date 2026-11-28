@@ -67,6 +67,14 @@ def choose_action(rec: dict, as_of: date, h_before: float) -> tuple[dict, dict, 
     raise AssertionError("REPLACE is always available")
 
 
+def project(rec: dict, year_index: int) -> tuple[float, float, float]:
+    """Health, PoF and annual risk in a future plan year if nothing is done (CNAIM ageing)."""
+    a = rec["assessment"]
+    h = project_health(a["health_score"], a["age_years"], a["initial_ageing_rate"], year_index)
+    pof = pof_from_health(h, C.ASSET_TYPES[rec["asset"]["type"]]["k"])
+    return h, pof, pof * a["cof"]["total"]
+
+
 def build_candidates(records: list[dict], as_of: date, year_index: int,
                      treated: set[int]) -> tuple[list[dict], list[dict]]:
     """Candidate work items for plan year `year_index` (0-based)."""
@@ -77,10 +85,7 @@ def build_candidates(records: list[dict], as_of: date, year_index: int,
         if asset["id"] in treated:
             continue
         now = rec["assessment"]
-        k = C.ASSET_TYPES[asset["type"]]["k"]
-        h = project_health(now["health_score"], now["age_years"], now["initial_ageing_rate"], year_index)
-        pof = pof_from_health(h, k)
-        risk = pof * now["cof"]["total"]
+        h, pof, risk = project(rec, year_index)
         reasons = explain(asset, now)
         if year_index > 0 and h > now["health_score"] + 0.05:
             reasons.append(f"Deferred from earlier years: health projected to worsen {now['health_score']} → {h:.2f}.")
@@ -132,13 +137,6 @@ def build_candidates(records: list[dict], as_of: date, year_index: int,
                            "risk_after": round(risk_after), "risk_reduction": round(reduction),
                            "bcr": bcr, "reasons": [why_tier] + reasons + rejected})
     return candidates, watch
-
-
-def _baseline_risk(rec: dict, year_index: int) -> float:
-    """Annual risk in a future year if nothing is done (CNAIM ageing projection)."""
-    a = rec["assessment"]
-    h = project_health(a["health_score"], a["age_years"], a["initial_ageing_rate"], year_index)
-    return pof_from_health(h, C.ASSET_TYPES[rec["asset"]["type"]]["k"]) * a["cof"]["total"]
 
 
 def _sort_key(c: dict):
@@ -200,7 +198,7 @@ def build_plan(records: list[dict], as_of: date, annual_budget: float = C.DEFAUL
         for i in p["items"]:
             if i["action"] == "RETEST":
                 continue
-            avoided += sum(_baseline_risk(by_id[i["asset_id"]], t) - i["risk_after"] for t in range(y, years))
+            avoided += sum(project(by_id[i["asset_id"]], t)[2] - i["risk_after"] for t in range(y, years))
     run_rate = sum(i["risk_reduction"] for p in plan_years for i in p["items"])
     return {
         "as_of": as_of.isoformat(), "annual_budget": annual_budget, "years": plan_years,

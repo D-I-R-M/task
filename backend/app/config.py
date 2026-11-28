@@ -296,7 +296,7 @@ INTERVENE_ABOVE_H = 5.5  # worse than HI2 (i.e. HI3+) -> plan an intervention
 # A repair is accepted if it leaves health <= 6.0: i.e. it removes every
 # condition collar and leaves only mild age-related wear. With 5.5 the
 # planner replaced a 30-year-old SF6 breaker because of one gas top-up, which
-# is not what an engineer would do (see DESIGN_DECISIONS.md, decision 6).
+# is not what an engineer would do (see DESIGN_DECISIONS.md, R1).
 TARGET_H_AFTER = 6.0
 MANDATORY_ABOVE_H = 8.0  # HI5 -> must do in year 1 regardless of benefit/cost
 MANDATORY_COLLAR = 7.0   # a critical test result -> must do in year 1
