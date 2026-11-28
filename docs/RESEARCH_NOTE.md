@@ -1,84 +1,92 @@
-<!-- Anupam: draft. Read the sources marked "read" and rewrite this in your own words before submitting. -->
-# Research note: how utilities prioritise substation maintenance
+# Research note: how utilities decide what to fix first
 
-## The question
-A distribution utility has thousands of ageing assets and a fixed capital budget. Which assets should
-it repair or replace this year, and can it defend that choice to a regulator and to its own engineers?
+**How this research was done.** I did the research with an AI assistant (Claude; see `AI_NOTE.md`): web
+searches for regulatory methods, standards and papers, plus reading the source code of an open-source
+implementation of the main method. All sources are listed at the end so every claim can be checked.
 
-## What I studied
+## The problem
+A distribution utility owns thousands of substation assets of very different ages and importance, and gets a
+fixed capital budget each financial year. The planner's job is to choose which assets to repair or replace
+this year, and to give reasons an engineer, a finance team and a regulator will all accept.
 
-**1. How the industry moved from age to condition to risk.**
-Utilities started with *time-based* maintenance (fixed intervals, replace at a fixed age), moved to
-*condition-based* (act on test results), and now to *risk-based* (act where probability × consequence
-is highest). A transformer can be old and healthy, or young and failing, so age alone is a poor guide.
+## What the industry does
 
-**2. Ofgem CNAIM, the GB regulatory method (main source).**
-All GB distribution network operators must report asset risk with the *Common Network Asset Indices
-Methodology*. Its structure, which this project follows:
-- Health score 0.5 (new) → 5.5 (at expected life) → 10 (end of life), starting from an exponential age curve.
-- Condition results become *modifiers* (factors), plus *caps and collars*: a single bad result can force a
-  minimum health score.
-- Factors are combined with **MMI (maximum and multiple increment)**: the worst factor plus a fraction
-  of the next. The open-source R implementation (Utiligize/CNAIM) was used to get the formulas exactly
-  (`mmi.R`, `beta_1.R`, `initial_health.R`, `current_health.R`, `pof_transformer_11_20kv.R`).
-- PoF = K·(1 + CH + (CH)²/2! + (CH)³/3!), with C = 1.087 by default.
-- Consequence of failure in money: financial, safety, environmental and network components.
-- Risk = PoF × CoF, used to compare very different assets.
+**From age, to condition, to risk.** The oldest approach replaces equipment at a fixed age and services it at
+fixed intervals. It wastes money on old assets that are fine and misses young ones that are failing. Utilities
+then moved to acting on test results (condition-based), and now to acting where *probability × consequence*
+of failure is largest (risk-based). Risk-based planning is what lets a ₹8 lakh battery and a ₹3.5 crore
+transformer be ranked on the same list.
 
-**3. Transformer condition indicators.**
-- *Dissolved gas analysis (DGA)* is the most informative transformer test. IEEE C57.104-2008 Table 1 gives
-  4 condition levels per gas (e.g. acetylene: ≤1, 2–9, 10–35, >35 ppm). Acetylene means arcing, the most serious.
-  The 2008 table assumes no history. The 2019 revision and recent papers (Cinar 2024) emphasise the
-  **change between samples**, so the model also checks the trend.
-- *Paper insulation* ages irreversibly. Furan (2-FAL) in oil estimates the degree of polymerisation (DP)
-  via the Chendong correlation; DP ≈ 200 is end of life. **Oil treatment cannot fix paper**, which
-  decides between "treat" and "replace".
-- *Oil quality* (breakdown voltage, moisture, acidity; IEC 60422 categories) **can** be restored by
-  regeneration, which is cheap relative to replacement.
+**Ofgem's CNAIM: the reference method.** Every distribution operator in Great Britain reports asset risk to
+the regulator using the *Common Network Asset Indices Methodology*. Its main ideas, all used in this project:
+- A health score from 0.5 (new) to 10 (end of life). Age gives a starting value along an exponential curve,
+  reaching 5.5 at the asset's expected life and capped there. So **age alone never condemns an asset**.
+- Test and inspection results act as multipliers on that score. A single severe result can also set a
+  *collar*: a minimum score it forces, whatever the other results say.
+- Multipliers are combined by **MMI (maximum and multiple increment)**: start from the worst one and add a
+  fraction of the next worst. The exact formulas (ageing rate, MMI, the PoF polynomial and its constant
+  C = 1.087) were taken from the open-source CNAIM R package, not from memory.
+- Probability of failure rises steeply with the health score; consequence is counted in money (financial,
+  safety, environmental and customers off supply). Risk = PoF × consequence, in money per year.
 
-**4. Criticism of simple health indices.**
-Das & Cheim (2020) show with a sensitivity analysis that the popular "scoring and weighting" health index
-*masks* a single serious problem when other results are good. That led me to MMI + collars instead of
-a weighted average. The app shows both numbers for each asset.
+**Transformer tests carry most of the information.**
+- *Dissolved gas analysis.* Faults break down oil and paper into gases. IEEE C57.104-2008 Table 1 sorts each
+  gas into four condition levels. Acetylene matters most: even a few ppm points to arcing. That table assumes
+  a single sample with no history; the 2019 revision and recent work (Cinar, 2024) put more weight on how fast
+  gases are rising, so the model also checks the change since the previous sample.
+- *Paper insulation* only ages one way. The furan (2-FAL) level in oil estimates the paper's degree of
+  polymerisation (DP); around DP 200 the paper is finished. Oil treatment cannot reverse this, which decides
+  whether a transformer can be treated or must be replaced.
+- *Oil quality* (breakdown voltage, moisture, acidity) can be restored by regenerating and drying the oil,
+  at a few percent of the cost of a new unit.
 
-**5. Other asset types.** Breakers (SF₆ pressure, contact resistance, operation count), CTs (tan δ and its
-rate of rise, a precursor of explosive failure), isolators (thermography ΔT bands), station batteries
-(IEEE 450: replace below 80 % capacity; a dead battery means protection can't trip).
+**The weakness of simple health indices.** Many published health indices give each test a weight and add
+them up. Das and Cheim (2020) ran a sensitivity analysis on this "scoring and weighting" approach and showed
+it can hide one serious problem behind several good results. In this project's data, a young transformer
+with 38 ppm acetylene averages out as healthy (1.16) but scores 7.0 (HI4) with the CNAIM-style method.
+The app shows both numbers side by side.
 
-**6. A utility's risk-model framework** (Endeavour Energy, Australia, 2022) to see how PoF × CoF feeds
-investment decisions, including annualised risk cost and the role of CNAIM.
+**Other equipment.** Circuit breakers: SF₆ gas pressure, contact resistance and number of operations.
+CTs: tan δ and how quickly it rises, a known warning sign before explosive failure. Isolators:
+thermography hot-spot temperature rise. Station batteries: discharge-test capacity, with replacement below
+80 % (IEEE 450). If the battery is dead, protection cannot trip, which is why a cheap battery can rank high.
 
-## Why this design
-| Finding | Design consequence |
+**Turning risk into a budget plan.** An Australian distributor's published risk framework (Endeavour Energy,
+2022) shows the same chain used for investment: probability and consequence of failure, annual risk cost,
+then investment options compared against that risk.
+
+## How the findings shaped the design
+| Finding | Design choice |
 |---|---|
-| Age ≠ condition | Age only sets *initial* health, capped at 5.5; tests move it |
-| Averaging masks faults | MMI + collars; the naive average is shown for comparison |
-| Some damage is irreversible | Each action resets only what it physically fixes; cheapest sufficient action chosen |
-| Assets differ hugely in consequence | Monetised CoF including customers affected and real N-1 availability |
-| Budgets are fixed and annual | Tiered, greedy benefit/cost plan per financial year with deferral and ageing |
-| Decisions on old data are risky | Stale-data detection → retest first |
-| Engineers must trust it | Every rank comes with plain-English reasons, including rejected cheaper options |
+| Age is a weak guide on its own | Age sets only the starting health, capped at 5.5; test results move it |
+| Weighted averages can hide a fault | Worst-first (MMI) combination plus collars; the plain average is shown for comparison |
+| Some damage can't be repaired | Each action only fixes what it physically can; the cheapest action that is enough is chosen |
+| Consequences differ enormously | Consequence in ₹, including customers affected and whether a backup transformer can really take the load |
+| Budgets are fixed per financial year | Mandatory work first, then retests, then best value for money, until the budget runs out; unfunded work ages and is re-ranked next year |
+| Old test data can mislead | Assets with out-of-date tests are retested before any money is spent on them |
+| Engineers need to trust the ranking | Every item comes with plain-English reasons, including why cheaper options were rejected |
 
-## Context and limits
-Indian distribution utilities plan capital in ₹ crore per financial year (Apr–Mar); the plan uses that.
-I had no real utility data: the fleet is synthetic, and K values and factor sizes are calibrated by judgement
-on the CNAIM structure (CNAIM's own tables are calibrated on GB failure data and don't transfer without local failure history). Some thresholds are standard values
-recalled from secondary sources and should be checked against the standards themselves (marked "approx." in the app).
+## Limits
+There was no real utility data, so the fleet is synthetic. CNAIM's own calibration tables come from GB
+failure history and don't carry over to an Indian network, so the scale constants and multiplier sizes here
+are reasoned assumptions on CNAIM's structure. A few thresholds (oil quality, battery, thermography,
+the furan–DP formula) were taken from secondary sources and are marked "approx." in the app; they should be
+checked against the standards before real use.
 
 ## Sources
-Primary sources consulted:
-1. Ofgem, *DNO Common Network Asset Indices Methodology* v2.1 (2021). https://www.ofgem.gov.uk/sites/default/files/docs/2021/04/dno_common_network_asset_indices_methodology_v2.1_final_01-04-2021.pdf
-2. Utiligize, *CNAIM* R package, source code. https://github.com/Utiligize/CNAIM · docs: https://cran.r-project.org/web/packages/CNAIM/refman/CNAIM.html
-3. IEEE PES Transformers Committee, Insulating Fluids SC minutes (2012), reproducing IEEE C57.104-2008 Table 1 limits. https://grouper.ieee.org/groups/transformers/meetings/S2012-Nashville/Minutes/S12-Fluids.pdf
-4. IEEE C57.104-2019 standard page (supersedes 2008). https://standards.ieee.org/ieee/C57.104/7476
-5. ABB, *Applying dissolved gas analysis to distribution transformers* (white paper): Table 1 assumes no prior history. https://library.e.abb.com/public/583b157139b358c485257c2300640110/Applying%20DGA%20to%20Distribution%20Transformers(4)%20.pdf
-6. B. Das, L. Cheim, "Transformer assessment using health index – Part I", *Transformers Magazine* 7(4), 2020. https://hrcak.srce.hr/file/358149
-7. M. A. Cinar, "Modified DGA scoring approach … considering delta and rate values", *Energies* 17(16), 2024. https://doi.org/10.3390/en17164161
-8. Endeavour Energy, *Asset Risk Model Framework*, Nov 2022 (AER submission). https://www.aer.gov.au/system/files/Endeavour%20Energy%20-%2010.22%20Asset%20Risk%20Model%20Framework%20-%20November%202022%20-%20Public.pdf
-9. *Power Transformer Health Index and Life Span Assessment: A Comprehensive Review* (arXiv 2504.15310). https://arxiv.org/pdf/2504.15310
+Primary sources consulted (some through excerpts or abstracts):
+1. Ofgem, *DNO Common Network Asset Indices Methodology*, v2.1 (2021). https://www.ofgem.gov.uk/sites/default/files/docs/2021/04/dno_common_network_asset_indices_methodology_v2.1_final_01-04-2021.pdf
+2. Utiligize, *CNAIM* R package: source code and reference manual. https://github.com/Utiligize/CNAIM · https://cran.r-project.org/web/packages/CNAIM/refman/CNAIM.html
+3. IEEE PES Transformers Committee, Insulating Fluids Subcommittee minutes (2012), reproducing the IEEE C57.104-2008 Table 1 limits. https://grouper.ieee.org/groups/transformers/meetings/S2012-Nashville/Minutes/S12-Fluids.pdf
+4. IEEE C57.104-2019 standard page (replaces the 2008 edition). https://standards.ieee.org/ieee/C57.104/7476
+5. ABB, *Applying dissolved gas analysis to distribution transformers* (white paper). https://library.e.abb.com/public/583b157139b358c485257c2300640110/Applying%20DGA%20to%20Distribution%20Transformers(4)%20.pdf
+6. B. Das and L. Cheim, "Transformer assessment using health index – Part I", *Transformers Magazine* 7(4), 2020. https://hrcak.srce.hr/file/358149
+7. M. A. Cinar, "Modified dissolved gas analysis scoring approach for transformer health evaluation considering delta and rate values of dissolved gases in mineral oil", *Energies* 17(16), 2024. https://doi.org/10.3390/en17164161
+8. Endeavour Energy, *Asset Risk Model Framework*, November 2022 (submission to the Australian Energy Regulator). https://www.aer.gov.au/system/files/Endeavour%20Energy%20-%2010.22%20Asset%20Risk%20Model%20Framework%20-%20November%202022%20-%20Public.pdf
+9. *Power Transformer Health Index and Life Span Assessment: A Comprehensive Review of Conventional and Machine Learning based Approaches*, arXiv 2504.15310. https://arxiv.org/pdf/2504.15310
 
-Used via secondary sources (values to verify against the originals):
-10. X. Chendong, "Monitoring paper insulation ageing by measuring furfural contents in oil", 1991 (DP–2FAL correlation).
-11. IEC 60422, *Mineral insulating oils in electrical equipment: supervision and maintenance guidance* (oil categories).
-12. IEEE 450, *Maintenance, testing and replacement of vented lead-acid batteries* (80 % capacity criterion).
-13. ANSI/NETA MTS, thermography ΔT priority bands.
+Used through secondary sources (to be checked against the originals):
+10. X. Chendong, "Monitoring paper insulation ageing by measuring furfural contents in oil", 1991 (furan–DP correlation).
+11. IEC 60422, *Mineral insulating oils in electrical equipment: supervision and maintenance guidance*.
+12. IEEE 450, *Maintenance, testing and replacement of vented lead-acid batteries for stationary applications*.
+13. ANSI/NETA MTS, *Standard for Maintenance Testing Specifications* (thermography ΔT bands).
