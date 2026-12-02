@@ -67,26 +67,30 @@ export default function Method() {
         </ul>
       </Card>
       <Card title="Condition inputs by asset type">
-        <table className="table compact">
-          <thead><tr><th>Type</th><th>Expected life</th><th>Inputs</th><th>Actions</th></tr></thead>
-          <tbody>
-            {Object.entries(m.asset_types).map(([k, t]) => (
-              <tr key={k}>
-                <td>{t.label}</td><td>{t.expected_life} y</td>
-                <td className="small">{t.parameters.map((p) => PARAM_LABELS[p.key] || p.key).join(", ")}; visual inspection; unplanned repairs</td>
-                <td className="small">{t.actions.join(", ")}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table className="table compact">
+            <thead><tr><th>Type</th><th>Expected life</th><th>Inputs</th><th>Actions</th></tr></thead>
+            <tbody>
+              {Object.entries(m.asset_types).map(([k, t]) => (
+                <tr key={k}>
+                  <td>{t.label}</td><td>{t.expected_life} y</td>
+                  <td className="small">{t.parameters.map((p) => PARAM_LABELS[p.key] || p.key).join(", ")}; visual inspection; unplanned repairs</td>
+                  <td className="small">{t.actions.join(", ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </Card>
       <Card title="DGA limits (IEEE C57.104-2008, Table 1, ppm)">
-        <table className="table compact">
-          <thead><tr><th>Gas</th><th className="num">Cond. 1 ≤</th><th className="num">Cond. 2 ≤</th><th className="num">Cond. 3 ≤</th><th>Cond. 4</th></tr></thead>
-          <tbody>{Object.entries(m.dga_limits).map(([g, l]) => (
-            <tr key={g}><td>{PARAM_LABELS[g] || g.toUpperCase()}</td><td className="num">{l[0]}</td><td className="num">{l[1]}</td><td className="num">{l[2]}</td><td>&gt; {l[2]}</td></tr>
-          ))}</tbody>
-        </table>
+        <div className="table-wrap">
+          <table className="table compact">
+            <thead><tr><th>Gas</th><th className="num">Cond. 1 ≤</th><th className="num">Cond. 2 ≤</th><th className="num">Cond. 3 ≤</th><th>Cond. 4</th></tr></thead>
+            <tbody>{Object.entries(m.dga_limits).map(([g, l]) => (
+              <tr key={g}><td>{PARAM_LABELS[g] || g.toUpperCase()}</td><td className="num">{l[0]}</td><td className="num">{l[1]}</td><td className="num">{l[2]}</td><td>&gt; {l[2]}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
       </Card>
       <Card title="Demo data">
         <p className="small">All data is synthetic. Restore the original data set after experimenting:</p>

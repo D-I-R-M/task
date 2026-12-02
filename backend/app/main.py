@@ -167,7 +167,7 @@ def asset_detail(asset_id: int):
                    | {m["date"] for m in rec["maintenance"] if m["kind"] == "CORRECTIVE"})
     history = []
     for d, readings in recent_readings(rec["readings"], dates):
-        if d > when or d.year < rec["asset"]["install_year"]:
+        if d >= when or d.year < rec["asset"]["install_year"]:   # `when` is added below
             continue
         h = assess(rec["asset"], readings, rec["inspections"], rec["maintenance"], d)
         history.append({"date": d.isoformat(), "health_score": h["health_score"], "band": h["band"],
@@ -244,6 +244,12 @@ def _check_date(d: date, rec: dict) -> None:
         raise HTTPException(422, "Date is before the asset was installed")
 
 
+def _already_saved() -> HTTPException:
+    # Usually a second click on Save. A value that differs from the latest one for
+    # that date is a correction, not a duplicate, and is stored.
+    return HTTPException(409, "This record is already saved. Change something to add another.")
+
+
 def _before_after(asset_id: int, before: dict) -> dict:
     rec = _load_one(asset_id)
     after = assess(rec["asset"], rec["readings"], rec["inspections"], rec["maintenance"], as_of())
@@ -265,9 +271,16 @@ def add_readings(asset_id: int, body: ReadingIn):
     if too_high:
         raise HTTPException(422, "; ".join(too_high))
     before = assess(rec["asset"], rec["readings"], rec["inspections"], rec["maintenance"], as_of())
+    day = body.date.isoformat()
     with db.session() as conn:
-        conn.executemany("INSERT INTO condition_reading (asset_id, date, param, value) VALUES (?,?,?,?)",
-                         [(asset_id, body.date.isoformat(), k, v) for k, v in body.values.items()])
+        db.begin_write(conn)
+        current = {r["param"]: r["value"] for r in conn.execute(
+            "SELECT param, value FROM condition_reading WHERE asset_id = ? AND date = ? ORDER BY id",
+            (asset_id, day))}
+        changed = [(asset_id, day, k, v) for k, v in body.values.items() if current.get(k) != v]
+        if not changed:
+            raise _already_saved()
+        conn.executemany("INSERT INTO condition_reading (asset_id, date, param, value) VALUES (?,?,?,?)", changed)
     return _before_after(asset_id, before)
 
 
@@ -277,6 +290,11 @@ def add_inspection(asset_id: int, body: InspectionIn):
     _check_date(body.date, rec)
     before = assess(rec["asset"], rec["readings"], rec["inspections"], rec["maintenance"], as_of())
     with db.session() as conn:
+        db.begin_write(conn)
+        latest = conn.execute("SELECT score, notes FROM inspection WHERE asset_id = ? AND date = ? "
+                              "ORDER BY id DESC LIMIT 1", (asset_id, body.date.isoformat())).fetchone()
+        if latest and (latest["score"], latest["notes"] or "") == (body.score, body.notes):
+            raise _already_saved()
         conn.execute("INSERT INTO inspection (asset_id, date, score, notes) VALUES (?,?,?,?)",
                      (asset_id, body.date.isoformat(), body.score, body.notes))
     return _before_after(asset_id, before)
@@ -288,6 +306,11 @@ def add_maintenance(asset_id: int, body: MaintenanceIn):
     _check_date(body.date, rec)
     before = assess(rec["asset"], rec["readings"], rec["inspections"], rec["maintenance"], as_of())
     with db.session() as conn:
+        db.begin_write(conn)
+        if conn.execute("SELECT 1 FROM maintenance_event WHERE asset_id = ? AND date = ? AND kind = ? "
+                        "AND description = ? AND cost_inr = ?",
+                        (asset_id, body.date.isoformat(), body.kind, body.description, body.cost_inr)).fetchone():
+            raise _already_saved()
         conn.execute("INSERT INTO maintenance_event (asset_id, date, kind, description, cost_inr) VALUES (?,?,?,?,?)",
                      (asset_id, body.date.isoformat(), body.kind, body.description, body.cost_inr))
     return _before_after(asset_id, before)

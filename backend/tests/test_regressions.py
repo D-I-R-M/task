@@ -1,4 +1,7 @@
 """Regression tests for faults that appear during live use: unsafe file serving and bad or partial data entry."""
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote
@@ -6,6 +9,7 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
+from app import db
 from app.main import DIST, app
 
 from .conftest import PASSWORD, good_oil, make_transformer
@@ -174,7 +178,7 @@ def test_all_clear_gas_result_is_dated_by_its_oldest_gas():
 
 # --- the health history does not rescan every reading at every date ----------
 def test_history_matches_full_reassessment_without_rescanning(client, monkeypatch):
-    from app import config as C, db, main
+    from app import config as C, main
     from app.scoring import assess
 
     tag = "RDR-TX-02"
@@ -201,3 +205,74 @@ def test_history_matches_full_reassessment_without_rescanning(client, monkeypatc
             full["health_score"], full["naive_average_health"]), point["date"]
     # The first call is today's assessment; the rest build the history.
     assert max(sizes[1:]) <= 2 * len(C.TYPE_PARAMETERS["POWER_TRANSFORMER"])
+
+
+# --- saving the same record twice stores it once ------------------------------
+INSPECTION = {"date": DAY, "score": 4, "notes": "Rust on linkage"}
+REPAIR = {"date": DAY, "kind": "CORRECTIVE", "description": "Trip coil replaced", "cost_inr": 12000}
+
+
+def _post(client, tag, kind, body):
+    return client.post(f"/api/assets/{_id(client, tag)}/{kind}", json=body)
+
+
+@pytest.mark.parametrize("kind,body", [
+    ("readings", {"date": DAY, "values": {"contact_resistance_pct": 130}}),
+    ("inspections", INSPECTION),
+    ("maintenance", REPAIR),
+])
+def test_identical_record_is_refused(client, kind, body):
+    tag = "KCH-CB-11-01"
+    assert _post(client, tag, kind, body).status_code == 201
+    before = _detail(client, tag)
+    r = _post(client, tag, kind, body)
+    assert r.status_code == 409 and "already saved" in r.json()["detail"]
+    assert _detail(client, tag) == before
+
+
+def test_correcting_back_to_an_earlier_value_is_not_a_duplicate(client):
+    tag = "RDR-CB-33-01"
+    for value in (105, 1050, 105):
+        _add(client, tag, "readings", {"date": DAY, "values": {"contact_resistance_pct": value}})
+    for score in (2, 5, 2):
+        _add(client, tag, "inspections", {"date": DAY, "score": score, "notes": ""})
+    d = _detail(client, tag)
+    assert d["assessment"]["health_score"] < 6 and _factor(d, "inspection")["value"] == 2
+
+
+def test_only_changed_values_are_stored(client):
+    tag = "KCH-CB-11-01"
+    _add(client, tag, "readings", {"date": DAY, "values": {"operations_pct": 40}})
+    _add(client, tag, "readings", {"date": DAY, "values": {"operations_pct": 40, "contact_resistance_pct": 110}})
+    with db.session() as conn:
+        n = conn.execute("SELECT COUNT(*) FROM condition_reading WHERE asset_id=? AND date=?",
+                         (_id(client, tag), DAY)).fetchone()[0]
+    assert n == 2
+
+
+def test_simultaneous_identical_saves_store_one(client):
+    aid = _id(client, "KCH-CB-11-01")
+    with ThreadPoolExecutor(16) as pool:
+        codes = list(pool.map(lambda _: client.post(f"/api/assets/{aid}/maintenance", json=REPAIR).status_code,
+                              range(32)))
+    assert sorted(codes) == [201] + [409] * 31
+
+
+# --- the health history has one point per date ---------------------------------
+def test_history_has_no_duplicate_today(client):
+    _add(client, "RDR-TX-02", "readings", {"date": "2026-11-28", "values": {"h2": 20}})   # "today" in tests
+    dates = [h["date"] for h in _detail(client, "RDR-TX-02")["history"]]
+    assert dates[-1] == "2026-11-28" and len(dates) == len(set(dates))
+
+
+# --- a page being read does not block a save -----------------------------------
+def test_save_succeeds_while_another_connection_is_reading(client):
+    reader = sqlite3.connect(db.DB_PATH, isolation_level=None)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM asset").fetchone()      # holds a read transaction open
+        started = time.monotonic()
+        assert _post(client, "KCH-CB-11-01", "inspections", INSPECTION).status_code == 201
+        assert time.monotonic() - started < 3
+    finally:
+        reader.close()

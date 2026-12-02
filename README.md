@@ -69,7 +69,7 @@ npm run build      # rebuilds frontend/dist, served by FastAPI
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-python -m pytest -q          # 75 tests: scoring, planner, API end-to-end, login, regressions
+python -m pytest -q          # 83 tests: scoring, planner, API end-to-end, login, regressions
 ```
 
 API docs (Swagger) are at **http://localhost:8000/docs**.
@@ -148,7 +148,7 @@ docs/
 |---|---|---|
 | GET | `/api/assets?substation=&type=&band=&q=` | Inventory with health, PoF, CoF, risk (sorted by risk) |
 | GET | `/api/assets/{id}` | Full assessment, reasons, recommendation, history, records |
-| POST | `/api/assets/{id}/readings` | Add test results `{date, values: {param: value}}` → before/after. Re-entering a parameter for the same date corrects it |
+| POST | `/api/assets/{id}/readings` | Add test results `{date, values: {param: value}}` → before/after. Re-entering a parameter for the same date corrects it. All three entry routes return 409 for an identical record |
 | POST | `/api/assets/{id}/inspections` | Add inspection `{date, score 1-5, notes}` |
 | POST | `/api/assets/{id}/maintenance` | Add maintenance `{date, kind, description, cost_inr}` |
 | GET | `/api/plan?budget=&years=` | Multi-year plan |

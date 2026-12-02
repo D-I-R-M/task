@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS maintenance_event (
 
 def connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    # Wait for another write to finish rather than failing with "database is locked".
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -82,7 +83,15 @@ def session():
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
+    # Write-ahead logging lets pages be read while a record is being saved.
+    # The setting is stored in the database file.
+    conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
+
+
+def begin_write(conn: sqlite3.Connection) -> None:
+    """Take the write lock now, so a check and the insert after it happen as one step."""
+    conn.execute("BEGIN IMMEDIATE")
 
 
 def _d(s: str) -> date:

@@ -6,6 +6,7 @@ import AssetDetail from "./pages/AssetDetail.jsx";
 import Plan from "./pages/Plan.jsx";
 import Method from "./pages/Method.jsx";
 import Login from "./pages/Login.jsx";
+import NotFound from "./pages/NotFound.jsx";
 import { api, SIGNED_OUT } from "./api.js";
 import { ErrorBox, Loading } from "./components/ui.jsx";
 
@@ -55,6 +56,7 @@ export default function App() {
             <Route path="/assets/:id" element={<AssetDetail />} />
             <Route path="/plan" element={<Plan />} />
             <Route path="/method" element={<Method />} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         )}
       </main>

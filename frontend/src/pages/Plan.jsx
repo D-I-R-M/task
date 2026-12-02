@@ -16,7 +16,8 @@ function toCsv(plan) {
 }
 
 function download(plan) {
-  const blob = new Blob([toCsv(plan)], { type: "text/csv" });
+  // The leading byte order mark tells Excel the file is UTF-8 (for ₹, ₂ and ≥).
+  const blob = new Blob(["﻿", toCsv(plan)], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `maintenance-plan-${plan.as_of}.csv`;

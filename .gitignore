@@ -225,6 +225,7 @@ __marimo__/
 # --- Asset planner ---
 node_modules/
 backend/data/*.db
+backend/data/*.db-*
 # The built React app is committed so the project runs with Python only.
 !frontend/dist/
 !frontend/dist/**

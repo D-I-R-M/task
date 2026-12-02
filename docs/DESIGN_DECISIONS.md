@@ -65,6 +65,8 @@ deferring can turn an item mandatory. An item costing more than the whole annual
   gas results behind it, not by the latest entry.
 - Entering a parameter (or an inspection) again for the same date replaces the earlier value in the
   assessment. The earlier row stays in the database.
+- An entry identical to what is already saved is refused (409), so a double click stores one record. Two
+  genuinely separate maintenance events on one day need different descriptions or costs.
 - Freshness is checked per parameter. SF₆ pressure is optional because not every breaker has it.
 - Values above `PARAMETER_MAX` are rejected as typing or unit errors.
 
