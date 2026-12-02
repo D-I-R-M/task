@@ -60,7 +60,7 @@ npm run build      # rebuilds frontend/dist, served by FastAPI
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-python -m pytest -q          # 61 tests: scoring, planner, API end-to-end, regressions
+python -m pytest -q          # 64 tests: scoring, planner, API end-to-end, regressions
 ```
 
 API docs (Swagger) are at **http://localhost:8000/docs**.

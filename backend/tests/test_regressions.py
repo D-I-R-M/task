@@ -1,4 +1,5 @@
 """Regression tests for faults that appear during live use: unsafe file serving and bad or partial data entry."""
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
@@ -6,6 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import DIST, app
+
+from .conftest import good_oil, make_transformer
 
 DAY = "2026-11-20"
 BACKEND = Path(__file__).resolve().parents[1]
@@ -147,3 +150,53 @@ def test_breaker_without_sf6_is_not_stale_for_lacking_it(by_tag):
     rec = by_tag["RDR-CB-33-01"]
     assert not any(r["param"] == "sf6_pressure_pct" for r in rec["readings"])
     assert not rec["assessment"]["freshness"]["stale"]
+
+
+# --- carried-forward gas results keep their own test date --------------------
+def test_gas_findings_are_dated_when_measured(client):
+    # RDR-TX-02's acetylene was last measured 2026-08-19; entering only H₂ must not re-date it.
+    _add(client, "RDR-TX-02", "readings", {"date": DAY, "values": {"h2": 10}})
+    d = _detail(client, "RDR-TX-02")
+    assert _factor(d, "dga")["date"] == "2026-08-19"
+    assert "C₂H₂ 38 ppm (Condition 4, tested 2026-08-19)" in _factor(d, "dga")["detail"]
+    assert _factor(d, "dga_trend")["date"] == "2026-08-19"
+
+
+def test_all_clear_gas_result_is_dated_by_its_oldest_gas():
+    from app.scoring import assess
+
+    old, new = date(2025, 3, 1), date(2026, 6, 1)
+    readings = good_oil(old) + [{"date": new, "param": "h2", "value": 25}]
+    factors = assess(make_transformer(), readings, [], [], date(2026, 11, 28))["factors"]
+    assert next(f for f in factors if f["key"] == "dga")["date"] == old.isoformat()
+
+
+# --- the health history does not rescan every reading at every date ----------
+def test_history_matches_full_reassessment_without_rescanning(client, monkeypatch):
+    from app import config as C, db, main
+    from app.scoring import assess
+
+    tag = "RDR-TX-02"
+    for day, values in [("2026-10-01", {"h2": 500}), ("2026-10-01", {"h2": 50}),
+                        ("2026-10-15", {"c2h2": 60}), ("2026-11-01", {"furan_2fal_ppm": 3.0})]:
+        _add(client, tag, "readings", {"date": day, "values": values})
+    aid = _id(client, tag)
+
+    sizes = []
+
+    def counting(asset, readings, *args, **kwargs):
+        sizes.append(len(readings))
+        return assess(asset, readings, *args, **kwargs)
+
+    monkeypatch.setattr(main, "assess", counting)
+    history = client.get(f"/api/assets/{aid}").json()["history"]
+
+    with db.session() as conn:
+        rec = db.load_records(conn, aid)[0]
+    for point in history:
+        full = assess(rec["asset"], rec["readings"], rec["inspections"], rec["maintenance"],
+                      date.fromisoformat(point["date"]))
+        assert (point["health_score"], point["naive_average_health"]) == (
+            full["health_score"], full["naive_average_health"]), point["date"]
+    # The first call is today's assessment; the rest build the history.
+    assert max(sizes[1:]) <= 2 * len(C.TYPE_PARAMETERS["POWER_TRANSFORMER"])

@@ -58,10 +58,15 @@ export default function Plan() {
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    // Replies can arrive out of order: ignore any for settings no longer shown.
+    let current = true;
     const t = setTimeout(() => {
-      if (budgetCr > 0) api.plan(budgetCr * 1e7, years).then(setPlan).catch(setError);
+      if (budgetCr <= 0) return;
+      api.plan(budgetCr * 1e7, years)
+        .then((p) => { if (current) { setPlan(p); setError(null); } })
+        .catch((e) => { if (current) setError(e); });
     }, 250);
-    return () => clearTimeout(t);
+    return () => { current = false; clearTimeout(t); };
   }, [budgetCr, years]);
 
   return (
@@ -87,7 +92,7 @@ export default function Plan() {
         reduction ÷ cost. For each asset the cheapest action that restores health to ≤ 6.0 is chosen. Click a row for the reasoning.
       </p>
       <ErrorBox error={error} />
-      {!plan ? <Loading /> : (
+      {!plan ? (!error && <Loading />) : (
         <>
           <div className="stats">
             <Stat label="Planned spend" value={inr(plan.summary.total_spent)} hint={`${plan.summary.items} work items`} />

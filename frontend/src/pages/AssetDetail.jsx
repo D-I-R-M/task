@@ -90,7 +90,7 @@ function EntryForms({ detail, onSaved }) {
       <div className="tabs" role="tablist">
         {[["tests", "Test results"], ["inspection", "Inspection"], ["maintenance", "Maintenance"]].map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""}
-            onClick={() => setTab(k)} type="button">{l}</button>
+            onClick={() => { setTab(k); setError(null); }} type="button">{l}</button>
         ))}
       </div>
       <form onSubmit={submit} className="form">
@@ -145,10 +145,11 @@ export default function AssetDetail() {
 
   const load = useCallback(() => api.asset(id).then((x) => {
     setD(x);
+    setError(null);
     setParam((p) => p || Object.keys(x.readings)[0] || null);
   }).catch(setError), [id]);
 
-  useEffect(() => { setD(null); setChange(null); load(); }, [load]);
+  useEffect(() => { setD(null); setChange(null); setError(null); load(); }, [load]);
 
   if (error) return <ErrorBox error={error} />;
   if (!d) return <Loading />;

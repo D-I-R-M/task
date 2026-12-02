@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import config as C
 from . import db, seed
 from .planner import build_candidates, build_plan
-from .scoring import assess, explain, latest_by_param
+from .scoring import assess, explain, latest_by_param, recent_readings
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -158,10 +158,10 @@ def asset_detail(asset_id: int):
     dates = sorted({r["date"] for r in rec["readings"]} | {i["date"] for i in rec["inspections"]}
                    | {m["date"] for m in rec["maintenance"] if m["kind"] == "CORRECTIVE"})
     history = []
-    for d in dates:
+    for d, readings in recent_readings(rec["readings"], dates):
         if d > when or d.year < rec["asset"]["install_year"]:
             continue
-        h = assess(rec["asset"], rec["readings"], rec["inspections"], rec["maintenance"], d)
+        h = assess(rec["asset"], readings, rec["inspections"], rec["maintenance"], d)
         history.append({"date": d.isoformat(), "health_score": h["health_score"], "band": h["band"],
                         "naive_average_health": h["naive_average_health"], "pof": h["pof"]})
     history.append({"date": when.isoformat(), "health_score": a["health_score"], "band": a["band"],

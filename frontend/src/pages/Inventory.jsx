@@ -14,6 +14,7 @@ export default function Inventory() {
   const [rows, setRows] = useState(null);
   const [subs, setSubs] = useState([]);
   const [error, setError] = useState(null);
+  const [subsError, setSubsError] = useState(null);
   const [sort, setSort] = useState({ key: "risk_inr", dir: -1 });
   const nav = useNavigate();
 
@@ -24,9 +25,14 @@ export default function Inventory() {
     q: params.get("q") || "",
   };
 
-  useEffect(() => { api.substations().then(setSubs).catch(setError); }, []);
+  useEffect(() => { api.substations().then(setSubs).catch(setSubsError); }, []);
   useEffect(() => {
-    api.assets(filters).then(setRows).catch(setError);
+    // Replies can arrive out of order: ignore any for filters no longer shown.
+    let current = true;
+    api.assets(filters)
+      .then((r) => { if (current) { setRows(r); setError(null); } })
+      .catch((e) => { if (current) setError(e); });
+    return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
@@ -68,9 +74,9 @@ export default function Inventory() {
           {["HI1", "HI2", "HI3", "HI4", "HI5"].map((b) => <option key={b}>{b}</option>)}
         </select>
       </div>
-      <ErrorBox error={error} />
+      <ErrorBox error={error || subsError} />
       <Card>
-        {!sorted ? <Loading /> : (
+        {!sorted ? (!error && <Loading />) : (
           <div className="table-wrap">
             <table className="table">
               <thead>

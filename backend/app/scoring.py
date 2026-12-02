@@ -119,10 +119,31 @@ def latest_by_param(readings: Iterable[dict], as_of: date) -> dict[str, list[dic
     that is how a typing mistake is corrected.
     """
     by = defaultdict(dict)
-    for r in sorted(readings, key=_entry_order):
+    for r in readings:
         if r["date"] <= as_of:
-            by[r["param"]][r["date"]] = r
+            kept = by[r["param"]].get(r["date"])
+            if kept is None or _entry_order(r) >= _entry_order(kept):
+                by[r["param"]][r["date"]] = r
     return {param: [rows[d] for d in sorted(rows, reverse=True)] for param, rows in by.items()}
+
+
+def recent_readings(readings: Iterable[dict], dates: Iterable[date]):
+    """Yield (date, readings) for ascending `dates`, keeping only what `assess` needs.
+
+    An assessment looks at no more than the latest two results of each
+    parameter (value and trend), so a history can carry those forward instead
+    of rescanning every reading at every date.
+    """
+    pending = sorted((r for rows in latest_by_param(readings, date.max).values() for r in rows),
+                     key=lambda r: r["date"])
+    recent: dict[str, list[dict]] = {}
+    i = 0
+    for d in dates:
+        while i < len(pending) and pending[i]["date"] <= d:
+            r = pending[i]
+            recent[r["param"]] = recent.get(r["param"], [])[-1:] + [r]
+            i += 1
+        yield d, [r for rows in recent.values() for r in rows]
 
 
 def _factor(key, group, label, factor, collar, detail, source, value=None, unit=None, on=None):
@@ -132,6 +153,15 @@ def _factor(key, group, label, factor, collar, detail, source, value=None, unit=
 
 
 DGA_GASES = ("h2", "ch4", "c2h2", "c2h4", "c2h6", "co")
+
+
+def _dga_evidence_date(gases: dict, dates: dict) -> date:
+    """How old the overall gas verdict is: the oldest result among those that set it."""
+    each = {g: dga_condition({g: gases[g]})[0] for g in dates}
+    worst, _ = dga_condition(gases)
+    setting = [dates[g] for g, cond in each.items() if cond == worst]
+    # With no single gas at the worst level, the total (TDCG) set it: every gas counts.
+    return min(setting or dates.values())
 
 
 def _dga_values(by_param: dict) -> tuple[dict, dict, dict]:
@@ -154,16 +184,22 @@ def _dga_values(by_param: dict) -> tuple[dict, dict, dict]:
     return latest, previous, previous_dates
 
 
-def dga_condition(gases: dict) -> tuple[int, list[str]]:
-    """IEEE C57.104-2008 Table 1: overall condition = worst individual condition."""
+def dga_condition(gases: dict, dates: dict | None = None) -> tuple[int, list[str]]:
+    """IEEE C57.104-2008 Table 1: overall condition = worst individual condition.
+
+    `dates` (gas -> test date) marks results older than the newest gas test.
+    """
     worst, notes = 1, []
+    newest = max(dates.values()) if dates else None
     for gas, limits in C.DGA_LIMITS.items():
         if gas not in gases:
             continue
         v = gases[gas]
         cond = 1 if v <= limits[0] else 2 if v <= limits[1] else 3 if v <= limits[2] else 4
         if cond > 1:
-            notes.append(f"{C.DGA_GAS_LABELS[gas]} {v:g} ppm (Condition {cond})")
+            on = dates.get(gas) if dates else None
+            tested = f", tested {on.isoformat()}" if on and on < newest else ""
+            notes.append(f"{C.DGA_GAS_LABELS[gas]} {v:g} ppm (Condition {cond}{tested})")
         worst = max(worst, cond)
     return worst, notes
 
@@ -182,13 +218,14 @@ def condition_factors(asset: dict, readings: list[dict], inspections: list[dict]
 
     if t == "POWER_TRANSFORMER":
         gases, previous, previous_dates = _dga_values(by)
-        newest = max((by[g][0]["date"] for g in DGA_GASES if by.get(g)), default=None)
-        if newest and "dga" not in exclude:
-            cond, notes = dga_condition(gases)
+        gas_dates = {g: by[g][0]["date"] for g in DGA_GASES if by.get(g)}
+        if gas_dates and "dga" not in exclude:
+            cond, notes = dga_condition(gases, gas_dates)
             f, collar = C.DGA_CONDITION_EFFECT[cond]
             detail = "; ".join(notes) if notes else "All gases within Condition 1"
             out.append(_factor("dga", "Dissolved gas", f"DGA Condition {cond}", f, collar, detail,
-                               "IEEE C57.104-2008 Table 1", value=round(gases["tdcg"]), unit="ppm TDCG", on=newest))
+                               "IEEE C57.104-2008 Table 1", value=round(gases["tdcg"]), unit="ppm TDCG",
+                               on=_dga_evidence_date(gases, gas_dates)))
         if previous_dates and "dga_trend" not in exclude:
             dc2h2 = gases.get("c2h2", 0) - previous.get("c2h2", 0)
             rise = (gases["tdcg"] - previous["tdcg"]) / max(previous["tdcg"], 1) * 100
@@ -198,15 +235,19 @@ def condition_factors(asset: dict, readings: list[dict], inspections: list[dict]
                 rise = 0.0
             if dc2h2 >= C.DGA_TREND_C2H2_DELTA_PPM or rise >= C.DGA_TREND_TDCG_RISE_PCT:
                 f, collar = C.DGA_TREND_EFFECT
-                bits = []
+                bits, measured = [], []  # measured: dates of the results showing the rise
                 if dc2h2 >= C.DGA_TREND_C2H2_DELTA_PPM:
+                    measured.append(gas_dates["c2h2"])
                     bits.append(f"C₂H₂ +{dc2h2:g} ppm since {previous_dates['c2h2'].isoformat()}")
                 if rise >= C.DGA_TREND_TDCG_RISE_PCT:
                     # Date the comparison from the gases that actually went up.
-                    since = max(d for g, d in previous_dates.items() if gases[g] > previous[g])
+                    risen = [g for g in previous_dates if gases[g] > previous[g]]
+                    since = max(previous_dates[g] for g in risen)
+                    measured += [gas_dates[g] for g in risen]
                     bits.append(f"TDCG +{rise:.0f} % since {since.isoformat()}")
                 out.append(_factor("dga_trend", "Dissolved gas", "Active gassing", f, collar,
-                                   "; ".join(bits), "Rate-of-change check (IEEE C57.104-2019 approach)", on=newest))
+                                   "; ".join(bits), "Rate-of-change check (IEEE C57.104-2019 approach)",
+                                   on=max(measured)))
         bands = C.OIL_BANDS_HV if (asset.get("voltage_kv") or 0) >= 72.5 else C.OIL_BANDS_MV
         for param, (direction, b) in list(bands.items()) + [("acidity_mgkoh", C.ACIDITY_BANDS)]:
             if param in exclude or not by.get(param):
