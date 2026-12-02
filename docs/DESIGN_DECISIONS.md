@@ -68,6 +68,15 @@ deferring can turn an item mandatory. An item costing more than the whole annual
 - Freshness is checked per parameter. SF₆ pressure is optional because not every breaker has it.
 - Values above `PARAMETER_MAX` are rejected as typing or unit errors.
 
+### D10. One shared password in front of all data
+- Every data route needs a session; only sign-in, sign-out and the session check are open.
+- No default password: `PLANNER_PASSWORD`, or a random one printed in the server log.
+- The session cookie is HttpOnly and SameSite=Strict (Secure over HTTPS), lasts 12 hours and is revoked on
+  sign-out. Writes from another origin are refused. Five wrong passwords from one address pause sign-in for 5 minutes.
+- Sessions are held in memory, so run one server process; a restart signs everyone out.
+- **Cost:** no record of who changed what. Behind a proxy that hides client addresses, the pause after wrong
+  passwords applies to everyone.
+
 ## 2. Decisions revised during the build
 
 | # | First version | Problem found | Change |

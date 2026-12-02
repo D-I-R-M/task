@@ -3,10 +3,13 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
+from .conftest import PASSWORD
+
 
 @pytest.fixture()
 def client(records):          # `records` fixture seeds the DB first
     with TestClient(app) as c:
+        assert c.post("/api/login", json={"password": PASSWORD}).status_code == 200
         c.post("/api/reset")
         yield c
 

@@ -1,6 +1,7 @@
 """FastAPI application: inventory, assessment, history and planning endpoints."""
 from __future__ import annotations
 
+import logging
 import math
 import os
 from contextlib import asynccontextmanager
@@ -8,13 +9,14 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from . import auth
 from . import config as C
 from . import db, seed
 from .planner import build_candidates, build_plan
@@ -26,12 +28,18 @@ async def lifespan(_app: FastAPI):
         db.init_schema(conn)
         if conn.execute("SELECT COUNT(*) FROM asset").fetchone()[0] == 0:
             seed.seed(conn)
+    if auth.PASSWORD_GENERATED:
+        logging.getLogger("uvicorn.error").warning(
+            "PLANNER_PASSWORD is not set. Sign in with this one-time password: %s", auth.PASSWORD)
     yield
 
 
 app = FastAPI(title="Substation Asset Inventory Planner", version="1.0.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-                   allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=auth.DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+app.include_router(auth.router)   # sign in / out: the only API routes open to everyone
+
+# Every data route goes on this router, which requires a signed-in session.
+api = APIRouter(prefix="/api", dependencies=[Depends(auth.require_login)])
 
 
 @app.exception_handler(RequestValidationError)
@@ -81,7 +89,7 @@ def _load_one(asset_id: int) -> dict:
 # ---------------------------------------------------------------------------
 # Read endpoints
 # ---------------------------------------------------------------------------
-@app.get("/api/meta")
+@api.get("/meta")
 def meta():
     return {
         "as_of": as_of().isoformat(),
@@ -103,13 +111,13 @@ def meta():
     }
 
 
-@app.get("/api/substations")
+@api.get("/substations")
 def substations():
     with db.session() as conn:
         return [dict(r) for r in conn.execute("SELECT * FROM substation ORDER BY code")]
 
 
-@app.get("/api/assets")
+@api.get("/assets")
 def list_assets(substation: str | None = None, type: str | None = None, band: str | None = None,
                 q: str | None = None):
     with db.session() as conn:
@@ -127,7 +135,7 @@ def list_assets(substation: str | None = None, type: str | None = None, band: st
     return sorted(rows, key=lambda r: -r["risk_inr"])
 
 
-@app.get("/api/summary")
+@api.get("/summary")
 def summary():
     with db.session() as conn:
         recs = _assessed(db.load_records(conn), as_of())
@@ -147,7 +155,7 @@ def summary():
             "top_risks": sorted(rows, key=lambda r: -r["risk_inr"])[:5]}
 
 
-@app.get("/api/assets/{asset_id}")
+@api.get("/assets/{asset_id}")
 def asset_detail(asset_id: int):
     rec = _load_one(asset_id)
     when = as_of()
@@ -190,7 +198,7 @@ def asset_detail(asset_id: int):
     }
 
 
-@app.get("/api/plan")
+@api.get("/plan")
 def plan(budget: float = Query(C.DEFAULT_ANNUAL_BUDGET_INR, gt=0, le=1e10),
          years: int = Query(C.DEFAULT_PLAN_YEARS, ge=1, le=10)):
     with db.session() as conn:
@@ -244,7 +252,7 @@ def _before_after(asset_id: int, before: dict) -> dict:
             "reasons": explain(rec["asset"], after)}
 
 
-@app.post("/api/assets/{asset_id}/readings", status_code=201)
+@api.post("/assets/{asset_id}/readings", status_code=201)
 def add_readings(asset_id: int, body: ReadingIn):
     rec = _load_one(asset_id)
     _check_date(body.date, rec)
@@ -263,7 +271,7 @@ def add_readings(asset_id: int, body: ReadingIn):
     return _before_after(asset_id, before)
 
 
-@app.post("/api/assets/{asset_id}/inspections", status_code=201)
+@api.post("/assets/{asset_id}/inspections", status_code=201)
 def add_inspection(asset_id: int, body: InspectionIn):
     rec = _load_one(asset_id)
     _check_date(body.date, rec)
@@ -274,7 +282,7 @@ def add_inspection(asset_id: int, body: InspectionIn):
     return _before_after(asset_id, before)
 
 
-@app.post("/api/assets/{asset_id}/maintenance", status_code=201)
+@api.post("/assets/{asset_id}/maintenance", status_code=201)
 def add_maintenance(asset_id: int, body: MaintenanceIn):
     rec = _load_one(asset_id)
     _check_date(body.date, rec)
@@ -285,12 +293,15 @@ def add_maintenance(asset_id: int, body: MaintenanceIn):
     return _before_after(asset_id, before)
 
 
-@app.post("/api/reset")
+@api.post("/reset")
 def reset():
     """Restore the demo data set."""
     with db.session() as conn:
         seed.seed(conn)
     return {"ok": True}
+
+
+app.include_router(api)   # must come before the catch-all route below
 
 
 # ---------------------------------------------------------------------------

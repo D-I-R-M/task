@@ -32,9 +32,13 @@ h2 { font-size: 15px; margin: 0; font-weight: 600; }
 .brand-mark { font-size: 22px; }
 .brand-name { font-weight: 700; }
 .brand-sub { font-size: 12px; color: #a9b8c9; }
-nav { display: flex; gap: 4px; }
+nav { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 nav a { color: #cfd9e4; padding: 6px 12px; border-radius: 6px; }
 nav a.active, nav a:hover { background: #1f3a57; color: #fff; text-decoration: none; }
+.sign-out { color: #cfd9e4; background: none; border: 1px solid #3a5573; border-radius: 6px; padding: 5px 10px; cursor: pointer; margin-left: 8px; }
+.sign-out:hover { background: #1f3a57; color: #fff; }
+.login { max-width: 360px; margin: 40px auto; }
+.login input, .login .form > label { width: 100%; }
 main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
 .foot { text-align: center; color: var(--text-2); font-size: 12px; padding: 16px; }
 

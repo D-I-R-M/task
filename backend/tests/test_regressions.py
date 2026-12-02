@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.main import DIST, app
 
-from .conftest import good_oil, make_transformer
+from .conftest import PASSWORD, good_oil, make_transformer
 
 DAY = "2026-11-20"
 BACKEND = Path(__file__).resolve().parents[1]
@@ -17,6 +17,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 @pytest.fixture()
 def client(records):
     with TestClient(app, raise_server_exceptions=False) as c:
+        assert c.post("/api/login", json={"password": PASSWORD}).status_code == 200
         c.post("/api/reset")
         yield c
         c.post("/api/reset")

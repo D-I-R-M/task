@@ -37,7 +37,16 @@ pip install -r requirements.txt
 uvicorn app.main:app --port 8000
 ```
 
-Open **http://localhost:8000**. The database (`backend/data/planner.db`) is created and seeded
+Open **http://localhost:8000** and sign in. Set the password before starting:
+
+```bash
+PLANNER_PASSWORD="choose-a-long-password" uvicorn app.main:app --port 8000
+# Windows PowerShell: $env:PLANNER_PASSWORD="choose-a-long-password"
+```
+
+If `PLANNER_PASSWORD` is not set, a random one is generated at each start and printed in the server log.
+
+The database (`backend/data/planner.db`) is created and seeded
 on first start. The built React app (`frontend/dist`) is committed, so this one command runs everything.
 
 To get exactly the numbers shown in the screenshots and docs, pin the assessment date:
@@ -60,7 +69,7 @@ npm run build      # rebuilds frontend/dist, served by FastAPI
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-python -m pytest -q          # 64 tests: scoring, planner, API end-to-end, regressions
+python -m pytest -q          # 75 tests: scoring, planner, API end-to-end, login, regressions
 ```
 
 API docs (Swagger) are at **http://localhost:8000/docs**.
@@ -144,7 +153,16 @@ docs/
 | POST | `/api/assets/{id}/maintenance` | Add maintenance `{date, kind, description, cost_inr}` |
 | GET | `/api/plan?budget=&years=` | Multi-year plan |
 | GET | `/api/summary`, `/api/meta`, `/api/substations` | Dashboard data, method constants |
-| POST | `/api/reset` | Restore demo data |
+| POST | `/api/reset` | Restore demo data (the UI asks for confirmation first) |
+| POST | `/api/login`, `/api/logout` | Sign in with `{password}` (sets a session cookie) / sign out |
+| GET | `/api/session` | `{authenticated}` |
+
+All other `/api` routes return 401 without a session. From a script, keep the cookie:
+
+```bash
+curl -c cookies.txt -H "Content-Type: application/json" -d '{"password":"..."}' http://localhost:8000/api/login
+curl -b cookies.txt http://localhost:8000/api/summary
+```
 
 ---
 
@@ -155,7 +173,7 @@ docs/
 - **Value of lost load** ₹60/kWh, 1 kW average per customer, oil clean-up ₹400/L, 20 % emergency-replacement premium.
 - **N-1** only counts if the remaining transformer can carry the load (utilisation ≤ 60 % here).
 - **Costs** of interventions are fixed fractions of replacement cost.
-- Single user, no authentication; SQLite.
+- One shared password, no individual accounts or roles; SQLite. Serve over HTTPS if reachable from a network.
 
 ## Limitations / what I'd do next
 
@@ -163,4 +181,4 @@ docs/
 - An exact knapsack optimiser as an option beside the explainable greedy ranking.
 - DGA fault-type diagnosis (Duval triangle) to pick the repair, not just flag it.
 - Model post-intervention ageing in later plan years; per-substation outage/crew constraints.
-- Authentication, audit trail for edits, and import from the utility's existing registers (CSV/Excel).
+- Individual accounts and roles, audit trail for edits, and import from the utility's existing registers (CSV/Excel).

@@ -7,14 +7,27 @@ export default function Method() {
   const [m, setM] = useState(null);
   const [error, setError] = useState(null);
   const [resetMsg, setResetMsg] = useState("");
+  const [resetError, setResetError] = useState(null);
+  const [resetting, setResetting] = useState(false);
   useEffect(() => { api.meta().then(setM).catch(setError); }, []);
   if (error) return <ErrorBox error={error} />;
   if (!m) return <Loading />;
   const s = m.assumptions;
 
   const reset = async () => {
-    await api.reset();
-    setResetMsg("Demo data restored.");
+    if (!window.confirm("Reset the demo data? Every test result, inspection and maintenance record "
+      + "entered since the start will be permanently deleted.")) return;
+    setResetting(true);
+    setResetMsg("");
+    setResetError(null);
+    try {
+      await api.reset();
+      setResetMsg("Demo data restored.");
+    } catch (err) {
+      setResetError(err);
+    } finally {
+      setResetting(false);
+    }
   };
 
   return (
@@ -77,7 +90,10 @@ export default function Method() {
       </Card>
       <Card title="Demo data">
         <p className="small">All data is synthetic. Restore the original data set after experimenting:</p>
-        <button className="btn secondary" onClick={reset}>Reset demo data</button> <span className="muted small">{resetMsg}</span>
+        <ErrorBox error={resetError} />
+        <button className="btn secondary" onClick={reset} disabled={resetting}>
+          {resetting ? "Resetting…" : "Reset demo data"}
+        </button> <span className="muted small">{resetMsg}</span>
       </Card>
     </div>
   );

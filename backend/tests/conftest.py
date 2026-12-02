@@ -10,6 +10,8 @@ import pytest
 _tmp = tempfile.mkdtemp()
 os.environ["PLANNER_DB"] = str(Path(_tmp) / "test.db")
 os.environ["PLANNER_AS_OF"] = "2026-11-28"
+PASSWORD = "test-only-password"
+os.environ["PLANNER_PASSWORD"] = PASSWORD
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import db, seed  # noqa: E402
