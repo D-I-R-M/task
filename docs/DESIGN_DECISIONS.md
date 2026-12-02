@@ -36,7 +36,7 @@ The rejected options are listed in the reasons, which answers the engineer's fir
 ### D5. Three tiers, then benefit/cost, then budget
 1. **Mandatory**: HI5, or a collar ≥ 7 (critical test). Funded in year 1 even above budget, with a warning.
    Safety-critical work shouldn't compete on benefit/cost.
-2. **Data gap**: last test older than 2.5 × the test interval → retest (₹8k–40k) before deciding.
+2. **Data gap**: any expected result missing, or older than 2.5 × the test interval → retest (₹8k–40k) before deciding.
 3. **Risk-based**: ordered by benefit/cost = annual risk reduction ÷ cost.
 
 **Greedy vs optimal:** a knapsack optimiser could find slightly more risk reduction per budget, but greedy
@@ -58,6 +58,14 @@ The built frontend is committed and served by FastAPI, so reviewers need only `p
 Unfunded work rolls to next year with health projected by CNAIM's ageing (rate capped at 2 × b₁), so
 deferring can turn an item mandatory. An item costing more than the whole annual budget (`HLD-TX-02`,
 ₹3.5 Cr vs ₹3 Cr) is flagged: it needs separate capital approval.
+
+### D9. Field entries can be partial or wrong
+- Each DGA gas is followed on its own: the newest value of each gas counts, and the trend compares it with
+  that gas's previous value. Entering one gas cannot hide a fault shown by another.
+- Entering a parameter (or an inspection) again for the same date replaces the earlier value in the
+  assessment. The earlier row stays in the database.
+- Freshness is checked per parameter. SF₆ pressure is optional because not every breaker has it.
+- Values above `PARAMETER_MAX` are rejected as typing or unit errors.
 
 ## 2. Decisions revised during the build
 

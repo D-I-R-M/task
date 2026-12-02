@@ -60,7 +60,7 @@ npm run build      # rebuilds frontend/dist, served by FastAPI
 ```bash
 cd backend
 pip install -r requirements-dev.txt
-python -m pytest -q          # 44 tests: scoring, planner, API end-to-end
+python -m pytest -q          # 61 tests: scoring, planner, API end-to-end, regressions
 ```
 
 API docs (Swagger) are at **http://localhost:8000/docs**.
@@ -69,7 +69,7 @@ API docs (Swagger) are at **http://localhost:8000/docs**.
 
 ## A 3-minute demo path
 
-1. **Overview**: 61 assets across 4 substations, ₹4.1 Cr/yr expected loss, risk matrix (click any dot).
+1. **Overview**: 61 assets across 4 substations, ₹4.2 Cr/yr expected loss, risk matrix (click any dot).
 2. **Inventory → `HLD-TX-01`**: 47 years old, yet HI2. Age alone caps health at 5.5; good test results keep it there.
 3. **Inventory → `RDR-TX-02`**: only 11 years old, but acetylene went 2 → 9 → 38 ppm. Health 7.0 (HI4).
    The red callout shows a plain average of the same factors would have said **1.16 (healthy)**.
@@ -139,7 +139,7 @@ docs/
 |---|---|---|
 | GET | `/api/assets?substation=&type=&band=&q=` | Inventory with health, PoF, CoF, risk (sorted by risk) |
 | GET | `/api/assets/{id}` | Full assessment, reasons, recommendation, history, records |
-| POST | `/api/assets/{id}/readings` | Add test results `{date, values: {param: value}}` → before/after |
+| POST | `/api/assets/{id}/readings` | Add test results `{date, values: {param: value}}` → before/after. Re-entering a parameter for the same date corrects it |
 | POST | `/api/assets/{id}/inspections` | Add inspection `{date, score 1-5, notes}` |
 | POST | `/api/assets/{id}/maintenance` | Add maintenance `{date, kind, description, cost_inr}` |
 | GET | `/api/plan?budget=&years=` | Multi-year plan |

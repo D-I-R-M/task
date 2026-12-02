@@ -1,22 +1,24 @@
 """FastAPI application: inventory, assessment, history and planning endpoints."""
 from __future__ import annotations
 
+import math
 import os
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from . import config as C
 from . import db, seed
 from .planner import build_candidates, build_plan
-from .scoring import assess, explain
+from .scoring import assess, explain, latest_by_param
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -30,6 +32,14 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Substation Asset Inventory Planner", version="1.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, exc: RequestValidationError):
+    # FastAPI's default response echoes the rejected input. NaN and Infinity
+    # can't be written as JSON, so echoing them would turn a 422 into a 500.
+    return JSONResponse(status_code=422, content={"detail": [
+        {"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()]})
 
 
 def as_of() -> date:
@@ -162,9 +172,10 @@ def asset_detail(asset_id: int):
         {"action": "MONITOR", "action_label": "Monitor: no intervention needed", **watch[0]} if watch else
         {"action": "ROUTINE", "action_label": "Routine maintenance only", "reasons": explain(rec["asset"], a)})
 
-    readings_by_param: dict[str, list] = {}
-    for r in rec["readings"]:
-        readings_by_param.setdefault(r["param"], []).append({"date": r["date"].isoformat(), "value": r["value"]})
+    # Oldest first for the trend chart; superseded same-day entries are left out.
+    readings_by_param = {
+        param: [{"date": r["date"].isoformat(), "value": r["value"]} for r in reversed(rows)]
+        for param, rows in latest_by_param(rec["readings"], date.max).items()}
     asset = dict(rec["asset"])
     return {
         "asset": {**asset, "type_label": C.ASSET_TYPES[asset["type"]]["label"]},
@@ -198,6 +209,8 @@ class ReadingIn(BaseModel):
     @classmethod
     def non_negative(cls, v):
         for k, x in v.items():
+            if not math.isfinite(x):
+                raise ValueError(f"{k} must be a finite number")
             if x < 0:
                 raise ValueError(f"{k} must be ≥ 0")
         return v
@@ -213,7 +226,7 @@ class MaintenanceIn(BaseModel):
     date: date
     kind: Literal["PREVENTIVE", "CORRECTIVE"]
     description: str = Field(..., min_length=3, max_length=500)
-    cost_inr: float = Field(0, ge=0)
+    cost_inr: float = Field(0, ge=0, le=C.MAX_COST_INR, allow_inf_nan=False)
 
 
 def _check_date(d: date, rec: dict) -> None:
@@ -239,6 +252,10 @@ def add_readings(asset_id: int, body: ReadingIn):
     bad = set(body.values) - allowed
     if bad:
         raise HTTPException(422, f"Not valid for this asset type: {', '.join(sorted(bad))}")
+    too_high = [f"{k} must be ≤ {C.PARAMETER_MAX[k]:g} {C.PARAMETER_UNITS[k]}"
+                for k, x in body.values.items() if x > C.PARAMETER_MAX[k]]
+    if too_high:
+        raise HTTPException(422, "; ".join(too_high))
     before = assess(rec["asset"], rec["readings"], rec["inspections"], rec["maintenance"], as_of())
     with db.session() as conn:
         conn.executemany("INSERT INTO condition_reading (asset_id, date, param, value) VALUES (?,?,?,?)",
@@ -282,8 +299,10 @@ def reset():
 DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if DIST.exists():
     app.mount("/static", StaticFiles(directory=DIST / "static"), name="static")
+    # Only files that really are in dist can be served. The request path is looked
+    # up here and never turned into a filesystem path, so it can't escape.
+    PUBLIC_FILES = {p.relative_to(DIST).as_posix(): p for p in DIST.rglob("*") if p.is_file()}
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
-        f = DIST / path
-        return FileResponse(f if path and f.is_file() else DIST / "index.html")
+        return FileResponse(PUBLIC_FILES.get(path, DIST / "index.html"))

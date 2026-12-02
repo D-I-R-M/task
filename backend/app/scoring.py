@@ -108,15 +108,21 @@ def initial_ageing_rate(life: float) -> float:
 # ---------------------------------------------------------------------------
 # Condition inputs -> factors
 # ---------------------------------------------------------------------------
-def _latest_by_param(readings: Iterable[dict], as_of: date) -> dict[str, list[dict]]:
-    """param -> readings up to as_of, newest first."""
-    by = defaultdict(list)
-    for r in readings:
+def _entry_order(row: dict) -> int:
+    return row.get("id", 0)  # database ids rise with each entry
+
+
+def latest_by_param(readings: Iterable[dict], as_of: date) -> dict[str, list[dict]]:
+    """param -> one reading per date up to as_of, newest date first.
+
+    A later entry for the same parameter and date replaces the earlier one:
+    that is how a typing mistake is corrected.
+    """
+    by = defaultdict(dict)
+    for r in sorted(readings, key=_entry_order):
         if r["date"] <= as_of:
-            by[r["param"]].append(r)
-    for v in by.values():
-        v.sort(key=lambda r: r["date"], reverse=True)
-    return by
+            by[r["param"]][r["date"]] = r
+    return {param: [rows[d] for d in sorted(rows, reverse=True)] for param, rows in by.items()}
 
 
 def _factor(key, group, label, factor, collar, detail, source, value=None, unit=None, on=None):
@@ -125,15 +131,27 @@ def _factor(key, group, label, factor, collar, detail, source, value=None, unit=
             "value": value, "unit": unit, "date": on.isoformat() if on else None}
 
 
-def _dga_samples(by_param: dict) -> list[tuple[date, dict]]:
-    by_date = defaultdict(dict)
-    for gas in ("h2", "ch4", "c2h2", "c2h4", "c2h6", "co"):
-        for r in by_param.get(gas, []):
-            by_date[r["date"]][gas] = r["value"]
-    samples = sorted(by_date.items(), key=lambda kv: kv[0], reverse=True)
-    for _, gases in samples:
-        gases["tdcg"] = sum(gases.get(g, 0) for g in ("h2", "ch4", "c2h2", "c2h4", "c2h6", "co"))
-    return samples
+DGA_GASES = ("h2", "ch4", "c2h2", "c2h4", "c2h6", "co")
+
+
+def _dga_values(by_param: dict) -> tuple[dict, dict, dict]:
+    """Latest and previous result of each gas, and the date of the previous one.
+
+    Each gas is followed on its own, so entering only some gases never erases
+    what is known about the others. A gas measured once has previous = latest.
+    """
+    latest, previous, previous_dates = {}, {}, {}
+    for gas in DGA_GASES:
+        rows = by_param.get(gas)
+        if not rows:
+            continue
+        before = rows[1] if len(rows) > 1 else rows[0]
+        latest[gas], previous[gas] = rows[0]["value"], before["value"]
+        if len(rows) > 1:
+            previous_dates[gas] = before["date"]
+    for gases in (latest, previous):
+        gases["tdcg"] = sum(gases.get(g, 0) for g in DGA_GASES)
+    return latest, previous, previous_dates
 
 
 def dga_condition(gases: dict) -> tuple[int, list[str]]:
@@ -159,35 +177,36 @@ def furan_to_dp(fal_ppm: float) -> float:
 def condition_factors(asset: dict, readings: list[dict], inspections: list[dict],
                       maintenance: list[dict], as_of: date, exclude: set[str] = frozenset()) -> list[dict]:
     t = asset["type"]
-    by = _latest_by_param(readings, as_of)
+    by = latest_by_param(readings, as_of)
     out: list[dict] = []
 
     if t == "POWER_TRANSFORMER":
-        samples = _dga_samples(by)
-        if samples and "dga" not in exclude:
-            d, gases = samples[0]
+        gases, previous, previous_dates = _dga_values(by)
+        newest = max((by[g][0]["date"] for g in DGA_GASES if by.get(g)), default=None)
+        if newest and "dga" not in exclude:
             cond, notes = dga_condition(gases)
             f, collar = C.DGA_CONDITION_EFFECT[cond]
             detail = "; ".join(notes) if notes else "All gases within Condition 1"
             out.append(_factor("dga", "Dissolved gas", f"DGA Condition {cond}", f, collar, detail,
-                               "IEEE C57.104-2008 Table 1", value=round(gases["tdcg"]), unit="ppm TDCG", on=d))
-        if len(samples) >= 2 and "dga_trend" not in exclude:
-            (d1, g1), (d0, g0) = samples[0], samples[1]
-            dc2h2 = g1.get("c2h2", 0) - g0.get("c2h2", 0)
-            rise = (g1["tdcg"] - g0["tdcg"]) / max(g0["tdcg"], 1) * 100
+                               "IEEE C57.104-2008 Table 1", value=round(gases["tdcg"]), unit="ppm TDCG", on=newest))
+        if previous_dates and "dga_trend" not in exclude:
+            dc2h2 = gases.get("c2h2", 0) - previous.get("c2h2", 0)
+            rise = (gases["tdcg"] - previous["tdcg"]) / max(previous["tdcg"], 1) * 100
             # A % rise only matters once gas levels are significant: below the
             # Condition 1 TDCG limit it is mostly sampling/lab noise.
-            if g1["tdcg"] <= C.DGA_LIMITS["tdcg"][0]:
+            if gases["tdcg"] <= C.DGA_LIMITS["tdcg"][0]:
                 rise = 0.0
             if dc2h2 >= C.DGA_TREND_C2H2_DELTA_PPM or rise >= C.DGA_TREND_TDCG_RISE_PCT:
                 f, collar = C.DGA_TREND_EFFECT
                 bits = []
                 if dc2h2 >= C.DGA_TREND_C2H2_DELTA_PPM:
-                    bits.append(f"C₂H₂ +{dc2h2:g} ppm since {d0.isoformat()}")
+                    bits.append(f"C₂H₂ +{dc2h2:g} ppm since {previous_dates['c2h2'].isoformat()}")
                 if rise >= C.DGA_TREND_TDCG_RISE_PCT:
-                    bits.append(f"TDCG +{rise:.0f} % since {d0.isoformat()}")
+                    # Date the comparison from the gases that actually went up.
+                    since = max(d for g, d in previous_dates.items() if gases[g] > previous[g])
+                    bits.append(f"TDCG +{rise:.0f} % since {since.isoformat()}")
                 out.append(_factor("dga_trend", "Dissolved gas", "Active gassing", f, collar,
-                                   "; ".join(bits), "Rate-of-change check (IEEE C57.104-2019 approach)", on=d1))
+                                   "; ".join(bits), "Rate-of-change check (IEEE C57.104-2019 approach)", on=newest))
         bands = C.OIL_BANDS_HV if (asset.get("voltage_kv") or 0) >= 72.5 else C.OIL_BANDS_MV
         for param, (direction, b) in list(bands.items()) + [("acidity_mgkoh", C.ACIDITY_BANDS)]:
             if param in exclude or not by.get(param):
@@ -225,7 +244,8 @@ def condition_factors(asset: dict, readings: list[dict], inspections: list[dict]
     if "inspection" not in exclude:
         past = [i for i in inspections if i["date"] <= as_of]
         if past:
-            last = max(past, key=lambda i: i["date"])
+            # Same date entered twice: the later entry is the correction.
+            last = max(past, key=lambda i: (i["date"], _entry_order(i)))
             f, collar = C.INSPECTION_EFFECT[int(last["score"])]
             out.append(_factor("inspection", "Observed condition", f"Visual inspection score {last['score']}/5",
                                f, collar, last.get("notes") or "", "Field inspection",
@@ -275,16 +295,25 @@ def consequence(asset: dict) -> dict:
 # ---------------------------------------------------------------------------
 def data_freshness(asset: dict, readings: list[dict], as_of: date) -> dict:
     t = C.ASSET_TYPES[asset["type"]]
-    dates = [r["date"] for r in readings if r["date"] <= as_of]
-    if not dates:
+    last_by_param = {param: rows[0]["date"] for param, rows in latest_by_param(readings, as_of).items()}
+    if not last_by_param:
         return {"last_test": None, "stale": True, "note": "No test results on record"}
-    last = max(dates)
-    age = years_between(last, as_of)
+    last = max(last_by_param.values())
     limit = t["test_interval_years"] * C.STALE_DATA_MULTIPLIER
-    stale = age > limit
-    note = (f"Last test {last.isoformat()} ({age:.1f} y ago, interval {t['test_interval_years']} y)"
-            + (": STALE, retest before deciding" if stale else ""))
-    return {"last_test": last.isoformat(), "stale": stale, "note": note}
+    # Every result has to be recent: one new value says nothing about the others.
+    problems = []
+    for param in C.TYPE_PARAMETERS[asset["type"]]:
+        label, on = C.PARAMETER_LABELS[param], last_by_param.get(param)
+        if on is None:
+            if param not in C.OPTIONAL_PARAMETERS:
+                problems.append(f"{label} never tested")
+        elif years_between(on, as_of) > limit:
+            problems.append(f"{label} last tested {on.isoformat()}")
+    note = (f"Last test {last.isoformat()} ({years_between(last, as_of):.1f} y ago, "
+            f"interval {t['test_interval_years']} y)")
+    if problems:
+        note += f"; {', '.join(problems)}: STALE, retest before deciding"
+    return {"last_test": last.isoformat(), "stale": bool(problems), "note": note}
 
 
 def assess(asset: dict, readings: list[dict], inspections: list[dict], maintenance: list[dict],

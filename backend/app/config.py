@@ -261,6 +261,32 @@ PARAMETER_UNITS = {
     "thermo_delta_t_c": "°C", "capacity_pct": "%", "internal_resistance_increase_pct": "%",
 }
 
+# Largest value accepted for each test result. These are not condition limits:
+# they only reject typing and unit errors, so they are set well above anything a
+# real instrument should report.  [ASSUMPTION]
+PARAMETER_MAX = {
+    "h2": 100_000, "ch4": 100_000, "c2h2": 100_000, "c2h4": 100_000, "c2h6": 100_000, "co": 100_000,
+    "bdv_kv": 120, "moisture_ppm": 1_000, "acidity_mgkoh": 10, "furan_2fal_ppm": 100,
+    "sf6_pressure_pct": 150, "contact_resistance_pct": 10_000, "operations_pct": 1_000,
+    "tan_delta_pct": 100, "ir_gohm": 100_000,
+    "thermo_delta_t_c": 500, "capacity_pct": 150, "internal_resistance_increase_pct": 1_000,
+}
+MAX_COST_INR = 1e10
+
+# Used in explanation strings.
+PARAMETER_LABELS = {
+    "h2": "H₂", "ch4": "CH₄", "c2h2": "C₂H₂", "c2h4": "C₂H₄", "c2h6": "C₂H₆", "co": "CO",
+    "bdv_kv": "Breakdown voltage", "moisture_ppm": "Moisture", "acidity_mgkoh": "Acidity",
+    "furan_2fal_ppm": "Furan 2-FAL", "sf6_pressure_pct": "SF₆ pressure",
+    "contact_resistance_pct": "Contact resistance", "operations_pct": "Operations",
+    "tan_delta_pct": "tan δ", "ir_gohm": "Insulation resistance", "thermo_delta_t_c": "Thermography ΔT",
+    "capacity_pct": "Capacity", "internal_resistance_increase_pct": "Internal resistance",
+}
+
+# Not every asset of a type has these (only SF₆ breakers have gas pressure), so a
+# missing result does not count as a data gap. Once measured, it can go stale.
+OPTIONAL_PARAMETERS = {"sf6_pressure_pct"}
+
 # ---------------------------------------------------------------------------
 # Interventions. `fixes` = condition factors the action resets to neutral.
 # Replacement resets everything including age.  Costs are a fraction of the
